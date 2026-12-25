@@ -26,7 +26,16 @@ export async function cleanAllLooseDatabases(prefix: string) {
 }
 
 export async function cleanUp(databaseName: string) {
-	await rm(databaseName, {force: true});
+	try {
+		await rm(databaseName, {force: true});
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'EBUSY') {
+			console.warn(`Could not remove locked test database: ${databaseName}`);
+			return;
+		}
+
+		throw error;
+	}
 }
 
 export async function createDatabaseMock(): Promise<DatabaseMockContext> {

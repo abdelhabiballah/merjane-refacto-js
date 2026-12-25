@@ -1,9 +1,9 @@
-/* eslint-disable no-await-in-loop */
-import {eq} from 'drizzle-orm';
+import {and, eq, isNull} from 'drizzle-orm';
 import fastifyPlugin from 'fastify-plugin';
 import {serializerCompiler, validatorCompiler, type ZodTypeProvider} from 'fastify-type-provider-zod';
 import {z} from 'zod';
 import {orders} from '@/db/schema.js';
+import {type NotificationIntent} from '@/services/impl/product.service.js';
 
 export const myController = fastifyPlugin(async server => {
 	// Add schema validator and serializer
@@ -19,8 +19,18 @@ export const myController = fastifyPlugin(async server => {
 	}, async (request, reply) => {
 		const dbse = server.diContainer.resolve('db');
 		const ps = server.diContainer.resolve('ps');
-		const order = (await dbse.query.orders
-			.findFirst({
+		const result = dbse.transaction(tx => {
+			const claim = tx
+				.update(orders)
+				.set({processedAt: new Date()})
+				.where(and(eq(orders.id, request.params.orderId), isNull(orders.processedAt)))
+				.run();
+
+			if (claim.changes === 0) {
+				return {orderId: request.params.orderId, notificationIntents: []};
+			}
+
+			const order = tx.query.orders.findFirst({
 				where: eq(orders.id, request.params.orderId),
 				with: {
 					products: {
@@ -30,16 +40,22 @@ export const myController = fastifyPlugin(async server => {
 						},
 					},
 				},
-			}))!;
-		const {products: productList} = order;
-
-		if (productList) {
-			for (const {product: p} of productList) {
-				await ps.processProduct(p);
+			}).sync();
+			if (!order) {
+				throw new Error(`Order ${request.params.orderId} was not found`);
 			}
-		}
 
-		await reply.send({orderId: order.id});
+			const notificationIntents: NotificationIntent[] = [];
+			for (const {product: p} of order.products) {
+				notificationIntents.push(...ps.processProduct(p, tx));
+			}
+
+			return {orderId: order.id, notificationIntents};
+		});
+
+		ps.dispatchNotificationIntents(result.notificationIntents);
+
+		await reply.send({orderId: result.orderId});
 	});
 });
 
