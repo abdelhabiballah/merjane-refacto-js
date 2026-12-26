@@ -1,11 +1,10 @@
 import {
 	describe, it, expect, beforeEach,
-	afterEach,
+	afterEach, vi,
 } from 'vitest';
 import {type FastifyInstance} from 'fastify';
 import supertest from 'supertest';
 import {eq, sql} from 'drizzle-orm';
-import {type DeepMockProxy, mockDeep} from 'vitest-mock-extended';
 import {asValue} from 'awilix';
 import {type INotificationService} from '@/services/notifications.port.js';
 import {
@@ -17,17 +16,27 @@ import {
 import {type Database} from '@/db/type.js';
 import {buildFastify} from '@/fastify.js';
 
-describe('MyController Integration Tests', () => {
+describe('OrderController Integration Tests', () => {
 	let fastify: FastifyInstance;
 	let database: Database;
-	let notificationServiceMock: DeepMockProxy<INotificationService>;
+	let notificationServiceMock: INotificationService;
+	let sendDelayNotification: ReturnType<typeof vi.fn<(leadTime: number, productName: string) => void>>;
+	let sendOutOfStockNotification: ReturnType<typeof vi.fn<(productName: string) => void>>;
+	let sendExpirationNotification: ReturnType<typeof vi.fn<(productName: string, expiryDate: Date) => void>>;
 
 	beforeEach(async () => {
-		notificationServiceMock = mockDeep<INotificationService>();
+		sendDelayNotification = vi.fn<(leadTime: number, productName: string) => void>();
+		sendOutOfStockNotification = vi.fn<(productName: string) => void>();
+		sendExpirationNotification = vi.fn<(productName: string, expiryDate: Date) => void>();
+		notificationServiceMock = {
+			sendDelayNotification,
+			sendOutOfStockNotification,
+			sendExpirationNotification,
+		};
 
 		fastify = await buildFastify();
 		fastify.diContainer.register({
-			ns: asValue(notificationServiceMock as INotificationService),
+			ns: asValue(notificationServiceMock),
 		});
 		await fastify.ready();
 		database = fastify.database;
@@ -175,7 +184,7 @@ describe('MyController Integration Tests', () => {
 
 	it('commits inventory before dispatching notifications', async () => {
 		const client = supertest(fastify.server);
-		notificationServiceMock.sendOutOfStockNotification.mockImplementation(() => {
+		sendOutOfStockNotification.mockImplementation(() => {
 			throw new Error('notification unavailable');
 		});
 		const d = 24 * 60 * 60 * 1000;
@@ -201,6 +210,18 @@ describe('MyController Integration Tests', () => {
 			where: eq(products.name, 'Committed Before Notification'),
 		});
 		expect(stored?.available).toBe(0);
+	});
+
+	it('returns 404 when the order does not exist', async () => {
+		const client = supertest(fastify.server);
+		await client.post('/orders/999999/processOrder')
+			.expect(404)
+			.expect('Content-Type', /application\/json/)
+			.expect({
+				statusCode: 404,
+				error: 'Not Found',
+				message: 'Order 999999 was not found',
+			});
 	});
 
 	function createProducts(): ProductInsert[] {

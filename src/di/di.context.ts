@@ -1,10 +1,13 @@
-import {type Cradle, diContainer} from '@fastify/awilix';
-import {asClass, asValue} from 'awilix';
+import {diContainer} from '@fastify/awilix';
+import {asClass, asFunction, asValue} from 'awilix';
 import {type FastifyBaseLogger, type FastifyInstance} from 'fastify';
 import {type INotificationService} from '@/services/notifications.port.js';
 import {NotificationService} from '@/services/impl/notification.service.js';
 import {type Database} from '@/db/type.js';
-import {ProductService} from '@/services/impl/product.service.js';
+import {ProcessOrderUseCase} from '@/application/use-cases/process-order.use-case.js';
+import {ProductRulesService} from '@/domain/services/product-rules.service.js';
+import {DrizzleOrderProcessingRepository} from '@/infrastructure/persistence/drizzle/drizzle-order-processing.repository.js';
+import {NotificationAdapter} from '@/infrastructure/notifications/notification.adapter.js';
 
 declare module '@fastify/awilix' {
 
@@ -12,7 +15,10 @@ declare module '@fastify/awilix' {
 		logger: FastifyBaseLogger;
 		db: Database;
 		ns: INotificationService;
-		ps: ProductService;
+		processOrder: ProcessOrderUseCase;
+		productRules: ProductRulesService;
+		orderRepository: DrizzleOrderProcessingRepository;
+		notificationPort: NotificationAdapter;
 	}
 }
 
@@ -29,12 +35,25 @@ export async function configureDiContext(
 		ns: asClass(NotificationService),
 	});
 	diContainer.register({
-		ps: asClass(ProductService),
+		productRules: asClass(ProductRulesService),
 	});
-}
-
-export function resolve<Service extends keyof Cradle>(
-	service: Service,
-): Cradle[Service] {
-	return diContainer.resolve(service);
+	diContainer.register({
+		orderRepository: asFunction(() =>
+			new DrizzleOrderProcessingRepository(diContainer.resolve('db')),
+		),
+	});
+	diContainer.register({
+		notificationPort: asFunction(() =>
+			new NotificationAdapter(diContainer.resolve('ns')),
+		),
+	});
+	diContainer.register({
+		processOrder: asFunction(() =>
+			new ProcessOrderUseCase(
+				diContainer.resolve('orderRepository'),
+				diContainer.resolve('productRules'),
+				diContainer.resolve('notificationPort'),
+			),
+		),
+	});
 }
