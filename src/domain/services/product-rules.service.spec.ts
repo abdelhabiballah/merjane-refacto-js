@@ -70,4 +70,42 @@ describe('ProductRulesService', () => {
 		expect(rules.process({...expirable, expiryDate: undefined}, now).notification).toBeUndefined();
 		expect(rules.process({...expirable, expiryDate: new Date(now.getTime() + 1)}, now).stockAction).toBe('decrement');
 	});
+
+	it('does not treat future-expiry stock exhaustion as expiration', () => {
+		const rules = new ProductRulesService();
+		const now = new Date('2026-01-10T12:00:00.000Z');
+		const expirable: Product = {
+			...baseProduct,
+			type: 'EXPIRABLE',
+			available: 0,
+			expiryDate: new Date('2026-02-10T12:00:00.000Z'),
+		};
+
+		expect(rules.process(expirable, now)).toEqual({
+			stockAction: 'setUnavailable',
+		});
+		expect(rules.afterDecrementFailure(expirable, now)).toEqual({
+			stockAction: 'setUnavailable',
+		});
+	});
+
+	it('notifies expiration only for expired or expired-today products', () => {
+		const rules = new ProductRulesService();
+		const now = new Date('2026-01-10T12:00:00.000Z');
+		const expirable: Product = {
+			...baseProduct,
+			type: 'EXPIRABLE',
+			available: 0,
+			expiryDate: now,
+		};
+
+		expect(rules.process(expirable, now)).toEqual({
+			stockAction: 'setUnavailable',
+			notification: {
+				type: 'expiration',
+				productName: expirable.name,
+				expiryDate: now,
+			},
+		});
+	});
 });

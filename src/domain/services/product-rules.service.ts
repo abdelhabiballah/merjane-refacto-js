@@ -35,7 +35,11 @@ export class ProductRulesService {
 			}
 
 			case 'EXPIRABLE': {
-				return product.expiryDate
+				if (!product.expiryDate) {
+					return {stockAction: 'setUnavailable'};
+				}
+
+				return product.expiryDate <= now
 					? {
 						stockAction: 'setUnavailable',
 						notification: {
@@ -110,21 +114,27 @@ export class ProductRulesService {
 	}
 
 	private processExpirable(product: Product, now: Date): ProductProcessingDecision {
-		if (product.available > 0 && product.expiryDate && product.expiryDate > now) {
-			return {stockAction: 'decrement'};
-		}
-
 		if (!product.expiryDate) {
 			return {stockAction: 'setUnavailable'};
 		}
 
+		if (product.expiryDate <= now) {
+			return {
+				stockAction: 'setUnavailable',
+				notification: {
+					type: 'expiration',
+					productName: product.name,
+					expiryDate: product.expiryDate,
+				},
+			};
+		}
+
+		if (product.available > 0) {
+			return {stockAction: 'decrement'};
+		}
+
 		return {
 			stockAction: 'setUnavailable',
-			notification: {
-				type: 'expiration',
-				productName: product.name,
-				expiryDate: product.expiryDate,
-			},
 		};
 	}
 }
